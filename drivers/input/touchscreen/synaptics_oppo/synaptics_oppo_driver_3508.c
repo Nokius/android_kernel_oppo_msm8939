@@ -1132,8 +1132,9 @@ static void gesture_judge(struct synaptics_ts_data *ts)
 	switch (gesture_sign) {
 		case DTAP_DETECT:
 			gesture = DouTap;
+			/* KEY_POWER from the touchscreen is what mce treats as doubletap */
 			if (ts->double_enable)
-				keycode = KEY_WAKEUP;
+				keycode = KEY_POWER;
 			break;
 		case SWIPE_DETECT:
 			gesture = (regswipe == 0x41) ? Left2RightSwip :
@@ -1327,9 +1328,9 @@ static void int_key_report(struct synaptics_ts_data *ts)
 		ret = i2c_smbus_read_byte_data(ts->client, F51_CUSTOM_DATA32);
 		if( (ret & 0x07) != 0 ){
 			gesture_upload = DouTap;
-			input_report_key(ts->input_dev, KEY_F4, 1);
+			input_report_key(ts->input_dev, KEY_POWER, 1);
 			input_sync(ts->input_dev);
-			input_report_key(ts->input_dev, KEY_F4, 0);
+			input_report_key(ts->input_dev, KEY_POWER, 0);
 			input_sync(ts->input_dev);
 		}
 	}else{
@@ -2286,6 +2287,7 @@ static int	synaptics_input_init(struct synaptics_ts_data *ts)
 
 #ifdef SUPPORT_GESTURE
 	set_bit(KEY_WAKEUP, ts->input_dev->keybit); //double-tap resume
+	set_bit(KEY_POWER, ts->input_dev->keybit); //double-tap wake (mce)
 	set_bit(KEY_GESTURE_SWIPE_UP, ts->input_dev->keybit);
 	set_bit(KEY_GESTURE_SWIPE_DOWN, ts->input_dev->keybit);
 	set_bit(KEY_GESTURE_SWIPE_LEFT, ts->input_dev->keybit);
