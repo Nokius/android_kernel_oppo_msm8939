@@ -3558,6 +3558,10 @@ static int synaptics_ts_suspend(struct device *dev)
 	    TPD_ERR("FW is updating while suspending");
 			return -1;
     }
+	/* A resume queued by a quick unblank must not run after this
+	 * suspend, or the panel ends up in normal mode with the display
+	 * off and the next double tap is lost. */
+	flush_work(&ts->speed_up_work);
 	is_touch = 0;
 	ts->is_suspended = 1;
 
