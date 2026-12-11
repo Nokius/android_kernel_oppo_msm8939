@@ -24,3 +24,12 @@
 		};
 	};
 };
+
+/*
+ * Headset mic bias: 1.8 V (driver default) starves some headset mics
+ * (e.g. Apple EarPods: steady harmonic buzz, no voice). MICB_1_VAL is
+ * shared by all mics; built-in mics are unaffected at 2.7 V.
+ */
+&pm8916_tombak_dig {
+	qcom,cdc-micbias-cfilt-mv = <2700000>; /* in uV despite the name */
+};
