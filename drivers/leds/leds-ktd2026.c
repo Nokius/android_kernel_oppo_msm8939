@@ -27,6 +27,7 @@
 #include <asm/errno.h>
 #include <linux/cdev.h>
 #include <linux/leds.h>
+#include <linux/workqueue.h>
 
 #define KTD_I2C_NAME	"ktd2026"
 
@@ -44,6 +45,9 @@ struct ktd20xx_data {
 	int max_brightness_reg_value;
 	int total_ms;
 	int on_ms;
+	bool blinking;
+	struct mutex lock;
+	struct work_struct brightness_work;
 };
 
 static const char * ktd20xx_led_names[] = {
@@ -70,6 +74,44 @@ static void ktd20xx_set_brightness(struct led_classdev *led_cdev,
 
 	led->brightness = (value * led->data->max_brightness_reg_value) /
 		led_cdev->max_brightness;
+
+	/* Apply static brightness right away (sysfs users such as mce
+	 * never touch 'blink'); i2c may sleep, so defer to a work. */
+	schedule_work(&led->data->brightness_work);
+}
+
+static void ktd20xx_apply_static(struct ktd20xx_data *data)
+{
+	int i, total_brightness = 0;
+
+	for (i = 0; i < ARRAY_SIZE(data->leds); i++)
+		total_brightness += data->leds[i].brightness;
+
+	if (total_brightness == 0) {
+		// set current to 0.125mA
+		i2c_smbus_write_byte_data(data->client, 0x06, 0x00);
+		// turn off leds
+		i2c_smbus_write_byte_data(data->client, 0x04, 0x00);
+	} else {
+		// set drive strengths
+		for (i = 0; i < ARRAY_SIZE(data->leds); i++) {
+			i2c_smbus_write_byte_data(data->client, 0x06 + i,
+				data->leds[i].brightness);
+		}
+		//turn on all leds
+		i2c_smbus_write_byte_data(data->client, 0x04, LED_OUT_ALON);
+	}
+}
+
+static void ktd20xx_brightness_work(struct work_struct *work)
+{
+	struct ktd20xx_data *data =
+		container_of(work, struct ktd20xx_data, brightness_work);
+
+	mutex_lock(&data->lock);
+	if (!data->blinking)
+		ktd20xx_apply_static(data);
+	mutex_unlock(&data->lock);
 }
 
 static ssize_t ktd20xx_grppwm_store(struct device *dev,
@@ -108,6 +150,7 @@ static ssize_t ktd20xx_blink_store(struct device *dev,
 	bool value = !!simple_strtoul(buf, NULL, 10);
 	int i;
 
+	mutex_lock(&data->lock);
 	if (value && data->total_ms && data->on_ms) {
 		int total_ms_reg = (data->total_ms - 256) / 128;
 		int on_ms_reg = (data->on_ms / 3 / 192) & 0x0F;
@@ -133,26 +176,12 @@ static ssize_t ktd20xx_blink_store(struct device *dev,
 		i2c_smbus_write_byte_data(data->client, 0x04, LED_OUT_PWM1);
 		//led flashing(current ramp-up and down countinuously)
 		i2c_smbus_write_byte_data(data->client, 0x02, stable_ms_reg);
+		data->blinking = true;
 	} else {
-		int total_brightness = 0;
-		for (i = 0; i < ARRAY_SIZE(data->leds); i++) {
-			total_brightness += data->leds[i].brightness;
-		}
-		if (total_brightness == 0) {
-			// set current to 0.125mA
-			i2c_smbus_write_byte_data(data->client, 0x06, 0x00);
-			// turn off leds
-			i2c_smbus_write_byte_data(data->client, 0x04, 0x00);
-		} else {
-			// set drive strengths
-			for (i = 0; i < ARRAY_SIZE(data->leds); i++) {
-				i2c_smbus_write_byte_data(data->client, 0x06 + i,
-					data->leds[i].brightness);
-			}
-			//turn on all leds
-			i2c_smbus_write_byte_data(data->client, 0x04, LED_OUT_ALON);
-		}
+		data->blinking = false;
+		ktd20xx_apply_static(data);
 	}
+	mutex_unlock(&data->lock);
 
 	return count;
 }
@@ -196,6 +225,8 @@ static int ktd20xx_probe(struct i2c_client *client,
 
 	data->client = client;
 	data->max_brightness_reg_value = max_brightness;
+	mutex_init(&data->lock);
+	INIT_WORK(&data->brightness_work, ktd20xx_brightness_work);
 	i2c_set_clientdata(client, data);
 
 	for (i = 0; i < ARRAY_SIZE(data->leds); i++) {
@@ -232,7 +263,7 @@ fail_unregister_leds:
 		if (data->leds[i].ldev.name)
 			led_classdev_unregister(&data->leds[i].ldev);
 	}
-	kfree(data);
+	cancel_work_sync(&data->brightness_work); /* data is devm-managed */
 	i2c_set_clientdata(client, NULL);
 
 	return ret;
@@ -248,7 +279,7 @@ static int ktd20xx_remove(struct i2c_client *client)
 	}
 
 	sysfs_remove_group(&client->dev.kobj, &blink_attr_group);
-	kfree(data);
+	cancel_work_sync(&data->brightness_work); /* data is devm-managed */
 	i2c_set_clientdata(client, NULL);
 
 	return 0;
