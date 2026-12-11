@@ -353,6 +353,8 @@ unlock1:
 	return rc;
 }
 
+static unsigned long q6core_avs_retry_after;
+
 int core_get_adsp_ver(void)
 {
 	struct avcs_cmd_get_version_result get_aver_cmd;
@@ -399,15 +401,24 @@ int core_get_adsp_ver(void)
 	q6core_lcl.cmd_resp_received_flag &= ~(FLAG_AVCS_GET_VERSIONS_RESULT);
 
 fail_cmd:
-	if (ret < 0)
+	if (ret < 0) {
 		q6core_lcl.q6_core_avs_version = Q6_SUBSYS_INVALID;
+		q6core_avs_retry_after = jiffies + 2 * HZ;
+	}
 	mutex_unlock(&(q6core_lcl.cmd_lock));
 	return ret;
 }
 
 enum q6_subsys_image q6core_get_avs_version(void)
 {
-	if (q6core_lcl.q6_core_avs_version == 0)
+	/*
+	 * A query that failed because the DSP was not up yet (early boot)
+	 * latched Q6_SUBSYS_INVALID for good, so the codec MCLK could never
+	 * be enabled. Retry, rate-limited, until the DSP answers.
+	 */
+	if (q6core_lcl.q6_core_avs_version == 0 ||
+	    (q6core_lcl.q6_core_avs_version == Q6_SUBSYS_INVALID &&
+	     time_after(jiffies, q6core_avs_retry_after)))
 		core_get_adsp_ver();
 	return q6core_lcl.q6_core_avs_version;
 }

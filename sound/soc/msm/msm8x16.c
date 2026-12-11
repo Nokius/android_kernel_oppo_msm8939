@@ -3762,13 +3762,17 @@ static int msm8x16_asoc_machine_probe(struct platform_device *pdev)
 		goto err;
 	}
 
+	/*
+	 * Do not defer once the card is registered: that left the card
+	 * live while pdata was freed, and the deferred re-probe registered
+	 * it a second time and tore the codec down under userspace (random
+	 * oopses in pulseaudio shortly after boot). The AVS version is
+	 * queried again on first use (q6core_get_avs_version()).
+	 */
 	ret = core_get_adsp_ver();
-	if (ret < 0) {
-		ret = -EPROBE_DEFER;
-		dev_info(&pdev->dev, "%s: Get adsp version failed (%d)\n",
+	if (ret < 0)
+		dev_info(&pdev->dev, "%s: Get adsp version failed (%d), retry on use\n",
 				__func__, ret);
-		goto err;
-	}
 
 	return 0;
 err:
