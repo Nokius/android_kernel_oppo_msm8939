@@ -733,8 +733,11 @@ done:
 	case IPV6_MTU_DISCOVER:
 		if (optlen < sizeof(int))
 			goto e_inval;
-		if (val < IP_PMTUDISC_DONT || val > IP_PMTUDISC_PROBE)
+		if (val < IPV6_PMTUDISC_DONT || val > IPV6_PMTUDISC_OMIT)
 			goto e_inval;
+		/* INTERFACE/OMIT approximated by DONT, see ip_sockglue.c */
+		if (val > IPV6_PMTUDISC_PROBE)
+			val = IPV6_PMTUDISC_DONT;
 		np->pmtudisc = val;
 		retv = 0;
 		break;

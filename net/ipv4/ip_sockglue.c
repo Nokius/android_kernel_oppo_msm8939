@@ -606,8 +606,12 @@ static int do_ip_setsockopt(struct sock *sk, int level,
 		inet->nodefrag = val ? 1 : 0;
 		break;
 	case IP_MTU_DISCOVER:
-		if (val < IP_PMTUDISC_DONT || val > IP_PMTUDISC_PROBE)
+		if (val < IP_PMTUDISC_DONT || val > IP_PMTUDISC_OMIT)
 			goto e_inval;
+		/* INTERFACE/OMIT (3.13/3.15 API, used by systemd-resolved
+		 * for DNS sockets) are approximated by DONT. */
+		if (val > IP_PMTUDISC_PROBE)
+			val = IP_PMTUDISC_DONT;
 		inet->pmtudisc = val;
 		break;
 	case IP_RECVERR:
